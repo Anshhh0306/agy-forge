@@ -1,12 +1,37 @@
 # Forge — Zero-Token Customization Studio & Multi-Agent Plugin Adapter for Antigravity
 
-**Forge** is a local Antigravity MCP App plugin (native left sidebar + side pane UI) built to do far more than toggle plugins. Running with **0 AI tokens**, Forge lets you **discover public MCP servers, plugins, and skills**, **auto-convert Claude Code, Cursor, Codex, Gemini CLI, Windsurf, and Cline repos** with **safe auto-reconverting Git updates**, catch broken setups with **runtime health checks (`Needs Build` + one-click `server.json` prebuilt package switching)**, and run **live MCP server probes + one-click prompt-to-`/` skill export** across all **6 Antigravity customization layers**: Plugins, MCP Servers, Skills, Rules, Hooks, and Linked Paths.
+**Forge** is a local Antigravity MCP App plugin (native left sidebar + side pane UI) built to do far more than toggle plugins. Running with **0 AI tokens**, Forge lets you discover public MCP servers, plugins, and skills, auto-convert Claude Code, Cursor, Codex, Gemini CLI, Windsurf, and Cline repos with safe auto-reconverting Git updates, catch broken setups with runtime health checks (`Needs Build` + one-click `server.json` prebuilt package switching), and run live MCP server probes + one-click prompt-to-`/` skill export across all **6 Antigravity customization layers**: Plugins, MCP Servers, Skills, Rules, Hooks, and Linked Paths.
 
 ---
 
 ## Demo
 
 https://github.com/user-attachments/assets/cba18ddc-0853-4c26-ac4c-d7067fd4fd68
+
+---
+
+## Quick Install (Zero Build Required)
+
+The repository includes pre-built `dist/server.cjs` and `dist/app.html`, so anyone with **Antigravity**, **Node.js 20+**, and **Git** can install Forge with zero build step.
+
+### Option 1: Antigravity CLI
+```bash
+agy plugin install https://github.com/Anshhh0306/agy-forge
+```
+
+### Option 2: Git Clone
+
+**Windows (PowerShell):**
+```powershell
+git clone https://github.com/Anshhh0306/agy-forge.git "$env:USERPROFILE\.gemini\config\plugins\forge"
+```
+
+**macOS / Linux:**
+```bash
+git clone https://github.com/Anshhh0306/agy-forge.git ~/.gemini/config/plugins/forge
+```
+
+Then refresh MCP servers (or restart Antigravity) and click **Forge** in the left sidebar (or `+` in the side pane).
 
 ---
 
@@ -37,31 +62,6 @@ https://github.com/user-attachments/assets/cba18ddc-0853-4c26-ac4c-d7067fd4fd68
   - Register external directories with `include_only` / `exclude` patterns and switch between Global (`~/.gemini/config/`) and any workspace `.agents/` directory
 
 > **Security Note:** Clicking **Test** or **Export Prompts** spawns the configured local MCP server process (or sends requests to its configured HTTP URL) using your machine's environment. Always inspect untrusted third-party repositories and `mcp_config.json` commands before probing or enabling them.
-
----
-
-## Quick Install (Zero Build Required)
-
-The repository includes pre-built `dist/server.cjs` and `dist/app.html`, so anyone with **Antigravity**, **Node.js 20+**, and **Git** can install Forge with zero build step.
-
-### Option 1: Antigravity CLI
-```bash
-agy plugin install https://github.com/Anshhh0306/agy-forge
-```
-
-### Option 2: Git Clone
-
-**Windows (PowerShell):**
-```powershell
-git clone https://github.com/Anshhh0306/agy-forge.git "$env:USERPROFILE\.gemini\config\plugins\forge"
-```
-
-**macOS / Linux:**
-```bash
-git clone https://github.com/Anshhh0306/agy-forge.git ~/.gemini/config/plugins/forge
-```
-
-Then refresh MCP servers (or restart Antigravity) and click **Forge** in the left sidebar (or `+` in the side pane).
 
 ---
 
