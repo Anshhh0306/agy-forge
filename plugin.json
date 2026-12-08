@@ -1,0 +1,18 @@
+{
+  "name": "forge",
+  "displayName": "Forge",
+  "description": "Direct zero-token customization studio for Antigravity — install plugins from Git repos or local folders and manage MCP servers, skills, rules, hooks, and linked paths without using AI.",
+  "version": "1.0.0",
+  "author": {
+    "name": "Anshumaan Das",
+    "url": "https://github.com/Anshhh0306"
+  },
+  "homepage": "https://github.com/Anshhh0306/agy-forge",
+  "repository": "https://github.com/Anshhh0306/agy-forge",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open Forge to install a plugin from a Git repository URL",
+    "Open Forge to add or paste an MCP server configuration",
+    "Open Forge to create or edit skills, rules, and hooks"
+  ]
+}
