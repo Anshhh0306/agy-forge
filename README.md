@@ -4,6 +4,12 @@
 
 ---
 
+## Demo
+
+https://github.com/user-attachments/assets/cba18ddc-0853-4c26-ac4c-d7067fd4fd68
+
+---
+
 ## Features
 
 - **Discover (Global Public Search — 0 AI Tokens)**
