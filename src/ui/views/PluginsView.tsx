@@ -20,6 +20,7 @@ import {
   ConfirmDeleteButton,
   Drawer,
   EmptyState,
+  healthStatusLabel,
   Modal,
   OpenTerminalButton,
   RuntimeHealthBanner,
@@ -209,18 +210,20 @@ export const PluginsView: React.FC<ViewProps> = ({ state, search, onRefresh, not
       });
 
       if (res.health && res.health.status !== 'healthy') {
-        const label = res.health.status === 'needs_build' ? 'Needs Build' : 'Missing Runtime';
+        const label = healthStatusLabel(res.health.status);
         setActionHealthNotice({
           title: `Installed "${res.dir}" — ${label}`,
           reasons: res.health.issues.map((i) => i.reason),
           suggestedCommand: res.health.suggestedCommand,
-          workingDir: res.health.workingDir || res.path,
+          workingDir: res.health.workingDir,
           prebuiltOption: res.health.prebuiltOption,
           pluginDir: res.dir,
         });
         notify(
           'info',
-          `Installed "${res.dir}", but local setup is required before its MCP server can start.`
+          res.health.status === 'platform_warning'
+            ? `Installed "${res.dir}" with Windows compatibility warnings (see banner).`
+            : `Installed "${res.dir}", but local setup is required before its MCP server can start.`
         );
       } else {
         setActionHealthNotice(null);
@@ -273,16 +276,21 @@ export const PluginsView: React.FC<ViewProps> = ({ state, search, onRefresh, not
           : `Copied local plugin into "${res.dir}".`;
 
       if (res.health && res.health.status !== 'healthy') {
-        const label = res.health.status === 'needs_build' ? 'Needs Build' : 'Missing Runtime';
+        const label = healthStatusLabel(res.health.status);
         setActionHealthNotice({
           title: `${res.dir} — ${label}`,
           reasons: res.health.issues.map((i) => i.reason),
           suggestedCommand: res.health.suggestedCommand,
-          workingDir: res.health.workingDir || res.path,
+          workingDir: res.health.workingDir,
           prebuiltOption: res.health.prebuiltOption,
           pluginDir: res.dir,
         });
-        notify('info', `${baseMsg} Local setup is required before its MCP server can start.`);
+        notify(
+          'info',
+          res.health.status === 'platform_warning'
+            ? `${baseMsg} See banner for Windows compatibility warnings.`
+            : `${baseMsg} Local setup is required before its MCP server can start.`
+        );
       } else {
         setActionHealthNotice(null);
         notify('success', res.convertReport ? `${baseMsg} (${res.convertReport.summary})` : baseMsg);
@@ -404,16 +412,14 @@ export const PluginsView: React.FC<ViewProps> = ({ state, search, onRefresh, not
         ];
         const uniqueReasons = [...new Set(reasons)];
         const statusTitle =
-          res.health?.status === 'needs_build'
-            ? 'Needs Build'
-            : res.health?.status === 'missing_runtime'
-              ? 'Missing Runtime'
-              : 'Rebuild Recommended';
+          res.health && res.health.status !== 'healthy'
+            ? healthStatusLabel(res.health.status)
+            : 'Rebuild Recommended';
         setActionHealthNotice({
           title: `${reconvertText} (${statusTitle})`,
           reasons: uniqueReasons.length > 0 ? uniqueReasons : ['Local build is recommended after pulling new commits.'],
           suggestedCommand: res.health?.suggestedCommand || res.rebuildCommand,
-          workingDir: res.health?.workingDir || res.path,
+          workingDir: res.health?.workingDir || (res.rebuildRecommended ? res.path : undefined),
           prebuiltOption: res.health?.prebuiltOption,
           pluginDir: res.dir,
         });
@@ -547,6 +553,9 @@ export const PluginsView: React.FC<ViewProps> = ({ state, search, onRefresh, not
                     {!plugin.isBuiltin && plugin.health?.status === 'missing_runtime' && (
                       <span className="badge badge-danger">Missing Runtime</span>
                     )}
+                    {!plugin.isBuiltin && plugin.health?.status === 'platform_warning' && (
+                      <span className="badge badge-warning">Windows Warning</span>
+                    )}
                   </div>
                   <div className="card-sub">dir: {plugin.dir}</div>
                 </div>
@@ -561,7 +570,7 @@ export const PluginsView: React.FC<ViewProps> = ({ state, search, onRefresh, not
                   compact
                   reasons={plugin.health.issues.map((iss) => iss.reason)}
                   suggestedCommand={plugin.health.suggestedCommand}
-                  workingDir={plugin.health.workingDir || plugin.path}
+                  workingDir={plugin.health.workingDir}
                   prebuiltOption={plugin.health.prebuiltOption}
                   pluginDir={plugin.dir}
                   scopeArgs={scopeArgs}
@@ -942,14 +951,10 @@ export const PluginsView: React.FC<ViewProps> = ({ state, search, onRefresh, not
               selectedPlugin.health &&
               selectedPlugin.health.status !== 'healthy' && (
                 <RuntimeHealthBanner
-                  title={
-                    selectedPlugin.health.status === 'needs_build'
-                      ? 'Needs Build'
-                      : 'Missing Runtime'
-                  }
+                  title={healthStatusLabel(selectedPlugin.health.status)}
                   reasons={selectedPlugin.health.issues.map((i) => i.reason)}
                   suggestedCommand={selectedPlugin.health.suggestedCommand}
-                  workingDir={selectedPlugin.health.workingDir || selectedPlugin.path}
+                  workingDir={selectedPlugin.health.workingDir}
                   prebuiltOption={selectedPlugin.health.prebuiltOption}
                   pluginDir={selectedPlugin.dir}
                   scopeArgs={scopeArgs}
@@ -1190,6 +1195,14 @@ export const PluginsView: React.FC<ViewProps> = ({ state, search, onRefresh, not
               />
               Overwrite already-converted Antigravity target files if present
             </label>
+
+            {convertPreview?.warnings && convertPreview.warnings.length > 0 && (
+              <RuntimeHealthBanner
+                compact
+                title="Windows Compatibility Warning"
+                reasons={convertPreview.warnings}
+              />
+            )}
 
             <div className="field">
               <label>

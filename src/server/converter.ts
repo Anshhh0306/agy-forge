@@ -8,7 +8,11 @@ import {
   writeJsonAtomic,
   writeTextAtomic,
 } from './fs-utils.js';
-import { detectServerJsonPrebuilt, pinNpxPackageIfSelfHijack } from './health.js';
+import {
+  detectServerJsonPrebuilt,
+  detectWindowsShellIssues,
+  pinNpxPackageIfSelfHijack,
+} from './health.js';
 import { assertInsideRoot, normalizeSlug } from './paths.js';
 import type {
   ConvertAction,
@@ -2122,10 +2126,16 @@ export function convertPluginForAntigravity(
         ? `${actions.length} conversion step(s) ready to apply.`
         : `Applied ${actions.length} Antigravity conversion step(s).`;
 
+  const warnings = detectWindowsShellIssues(pluginDir, {
+    includeDisabledHooks: true,
+    includeUnconvertedSources: true,
+  }).map((w) => w.reason);
+
   return {
     detectedFormats,
     dryRun: opts.dryRun,
     actions,
+    ...(warnings.length > 0 ? { warnings } : {}),
     summary,
   };
 }

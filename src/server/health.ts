@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { builtinModules } from 'node:module';
 import path from 'node:path';
@@ -6,6 +7,7 @@ import { readJsonc } from './fs-utils.js';
 import { runGit } from './git.js';
 import { expandHome } from './paths.js';
 import type {
+  HookHandler,
   McpServerConfig,
   PluginRuntimeHealth,
   PrebuiltMcpOption,
@@ -530,27 +532,77 @@ export function detectServerJsonPrebuilt(
   };
 }
 
-function isExistingFileOrWinAppAlias(candidate: string): boolean {
+const WIN_STUB_PRONE_ALIASES = new Set(['python.exe', 'python3.exe', 'bash.exe']);
+const winAliasProbeCache = new Map<string, boolean>();
+
+export type PathLookupResult = 'found' | 'missing' | 'windows_alias_stub';
+
+function verifyWinStubExecutable(candidate: string): boolean {
+  const key = candidate.toLowerCase();
+  const cached = winAliasProbeCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let ok = false;
   try {
-    return fs.statSync(candidate).isFile();
+    execFileSync(candidate, ['--version'], {
+      stdio: 'ignore',
+      timeout: 2500,
+      windowsHide: true,
+    });
+    ok = true;
+  } catch {
+    ok = false;
+  }
+  winAliasProbeCache.set(key, ok);
+  return ok;
+}
+
+function inspectWinCandidate(
+  candidate: string,
+  probeStub: (exePath: string) => boolean = verifyWinStubExecutable
+): PathLookupResult {
+  const base = path.basename(candidate).toLowerCase();
+  try {
+    if (!fs.statSync(candidate).isFile()) {
+      return 'missing';
+    }
+    if (
+      process.platform === 'win32' &&
+      base === 'bash.exe' &&
+      candidate.toLowerCase().includes('\\system32\\')
+    ) {
+      return probeStub(candidate) ? 'found' : 'windows_alias_stub';
+    }
+    return 'found';
   } catch (err) {
     if (process.platform === 'win32' && (err as NodeJS.ErrnoException)?.code === 'EACCES') {
-      // Windows Store App Execution Aliases (e.g. WindowsApps\wt.exe, python3.exe) are NTFS
-      // reparse points where statSync throws EACCES while lstatSync succeeds.
+      // Windows Store App Execution Aliases (e.g. WindowsApps\wt.exe, python3.exe, bash.exe)
+      // are NTFS reparse points where statSync throws EACCES while lstatSync succeeds.
       try {
         const lstat = fs.lstatSync(candidate);
-        return lstat.isSymbolicLink() && !lstat.isDirectory();
+        if (!lstat.isSymbolicLink() || lstat.isDirectory()) {
+          return 'missing';
+        }
+        if (WIN_STUB_PRONE_ALIASES.has(base)) {
+          return probeStub(candidate) ? 'found' : 'windows_alias_stub';
+        }
+        return 'found';
       } catch {
-        return false;
+        return 'missing';
       }
     }
-    return false;
+    return 'missing';
   }
 }
 
-function fileExistsWithWinExts(candidate: string): boolean {
-  if (isExistingFileOrWinAppAlias(candidate)) {
-    return true;
+function resolveCandidateWithWinExts(
+  candidate: string,
+  probeStub: (exePath: string) => boolean = verifyWinStubExecutable
+): PathLookupResult {
+  const direct = inspectWinCandidate(candidate, probeStub);
+  if (direct !== 'missing') {
+    return direct;
   }
   if (process.platform === 'win32' && !path.extname(candidate)) {
     const pathExtRaw = process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD';
@@ -559,36 +611,51 @@ function fileExistsWithWinExts(candidate: string): boolean {
       .map((e) => e.trim())
       .filter(Boolean);
     for (const ext of exts) {
-      if (isExistingFileOrWinAppAlias(`${candidate}${ext}`)) {
-        return true;
+      const hit = inspectWinCandidate(`${candidate}${ext}`, probeStub);
+      if (hit !== 'missing') {
+        return hit;
       }
     }
   }
-  return false;
+  return 'missing';
 }
 
-export function isCommandInPath(command: string, cache?: Map<string, boolean>): boolean {
+function fileExistsWithWinExts(candidate: string): boolean {
+  return resolveCandidateWithWinExts(candidate) === 'found';
+}
+
+export function resolveCommandInPath(
+  command: string,
+  cache?: Map<string, PathLookupResult | boolean>,
+  options?: {
+    envPath?: string;
+    probeStub?: (exePath: string) => boolean;
+  }
+): PathLookupResult {
   const key = process.platform === 'win32' ? command.toLowerCase() : command;
-  if (cache && cache.has(key)) {
-    return cache.get(key)!;
+  const useCache = !options?.envPath && !options?.probeStub;
+  if (useCache && cache && cache.has(key)) {
+    const cached = cache.get(key);
+    return typeof cached === 'string' ? cached : cached ? 'found' : 'missing';
   }
 
-  const envPath = process.env.PATH || process.env.Path || '';
+  const envPath = options?.envPath ?? process.env.PATH ?? process.env.Path ?? '';
   const dirs = envPath.split(path.delimiter).filter(Boolean);
-  let found = false;
+  let result: PathLookupResult = 'missing';
 
   for (const dir of dirs) {
     const candidate = path.join(dir, command);
     if (process.platform === 'win32') {
-      if (fileExistsWithWinExts(candidate)) {
-        found = true;
+      const hit = resolveCandidateWithWinExts(candidate, options?.probeStub);
+      if (hit !== 'missing') {
+        result = hit;
         break;
       }
     } else if (fs.existsSync(candidate)) {
       try {
         fs.accessSync(candidate, fs.constants.X_OK);
         if (fs.statSync(candidate).isFile()) {
-          found = true;
+          result = 'found';
           break;
         }
       } catch {
@@ -597,8 +664,17 @@ export function isCommandInPath(command: string, cache?: Map<string, boolean>): 
     }
   }
 
-  cache?.set(key, found);
-  return found;
+  if (useCache) {
+    cache?.set(key, result);
+  }
+  return result;
+}
+
+export function isCommandInPath(
+  command: string,
+  cache?: Map<string, PathLookupResult | boolean>
+): boolean {
+  return resolveCommandInPath(command, cache) === 'found';
 }
 
 export function getCommandSeparator(platform: NodeJS.Platform = process.platform): string {
@@ -863,7 +939,7 @@ export function checkMcpServerHealth(
   serverName: string,
   cfg: McpServerConfig,
   pluginDir?: string,
-  pathCache?: Map<string, boolean>
+  pathCache?: Map<string, PathLookupResult | boolean>
 ): PluginRuntimeHealth {
   // Remote HTTP servers have no local runtime binary or build artifact to verify.
   if (
@@ -917,7 +993,14 @@ export function checkMcpServerHealth(
       });
     }
   } else {
-    if (!isCommandInPath(expandedCmd, pathCache)) {
+    const lookup = resolveCommandInPath(expandedCmd, pathCache);
+    if (lookup === 'windows_alias_stub') {
+      issues.push({
+        kind: 'missing_runtime',
+        serverName,
+        reason: `Command "${expandedCmd}" resolves to a Windows Store / WSL stub alias instead of a working runtime. Install it or disable App Execution Aliases in Windows Settings.`,
+      });
+    } else if (lookup === 'missing') {
       issues.push({
         kind: 'missing_runtime',
         serverName,
@@ -927,6 +1010,13 @@ export function checkMcpServerHealth(
   }
 
   const commandBase = path.basename(expandedCmd).toLowerCase();
+  if (process.platform === 'win32' && commandBase.endsWith('.sh')) {
+    issues.push({
+      kind: 'platform_warning',
+      serverName,
+      reason: `MCP server "${serverName}" invokes Unix shell script "${path.basename(expandedCmd)}", which requires WSL, macOS, or Linux (not native Windows).`,
+    });
+  }
   const args = Array.isArray(cfg.args) ? cfg.args : [];
   let skipNextArg = false;
 
@@ -1125,40 +1215,197 @@ export function checkMcpServerHealth(
   return summarizeIssues(issues, baseDir, serverName);
 }
 
-export function checkPluginRuntimeHealth(
+const SHELL_SCRIPT_CMD_RE = /(?:^|[\s"'/\\])[^\s"'`]+\.sh(?:\b|["']|$)|^\s*(?:ba)?sh\s+/i;
+const SKILL_SH_REF_RE =
+  /(?:^|[\s"'`(])(?:\$\{?(?:CLAUDE_PLUGIN_ROOT|PLUGIN_ROOT|OCTO_ROOT)\}?\/|\.?\/)?([a-zA-Z0-9_.\-/]+\.sh)(?=[\s"'`),;]|$)/gm;
+
+function countShellHookHandlers(spec: Record<string, unknown>): number {
+  let count = 0;
+  for (const [key, val] of Object.entries(spec)) {
+    if (key === 'enabled' || !Array.isArray(val)) continue;
+    for (const item of val) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as { command?: unknown; hooks?: unknown };
+      if (typeof obj.command === 'string' && SHELL_SCRIPT_CMD_RE.test(obj.command)) {
+        count += 1;
+      }
+      if (Array.isArray(obj.hooks)) {
+        for (const h of obj.hooks as HookHandler[]) {
+          if (typeof h?.command === 'string' && SHELL_SCRIPT_CMD_RE.test(h.command)) {
+            count += 1;
+          }
+        }
+      }
+    }
+  }
+  return count;
+}
+
+function collectSkillMarkdownPaths(pluginDir: string, includeUnconvertedSources: boolean): string[] {
+  const files: string[] = [];
+  const pushSkillDir = (dir: string) => {
+    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (files.length >= 200) break;
+      if (!entry.isDirectory()) continue;
+      const md = path.join(dir, entry.name, 'SKILL.md');
+      if (fs.existsSync(md) && fs.statSync(md).isFile()) {
+        files.push(md);
+      }
+    }
+  };
+  pushSkillDir(path.join(pluginDir, 'skills'));
+  if (includeUnconvertedSources && files.length === 0) {
+    pushSkillDir(path.join(pluginDir, '.claude', 'skills'));
+    const cmdsDir = path.join(pluginDir, 'commands');
+    if (fs.existsSync(cmdsDir) && fs.statSync(cmdsDir).isDirectory()) {
+      for (const entry of fs.readdirSync(cmdsDir, { withFileTypes: true })) {
+        if (files.length >= 200) break;
+        if (entry.isFile() && entry.name.toLowerCase().endsWith('.md')) {
+          files.push(path.join(cmdsDir, entry.name));
+        }
+      }
+    }
+  }
+  return files;
+}
+
+export function detectWindowsShellIssues(
   pluginDir: string,
-  pathCache?: Map<string, boolean>
-): PluginRuntimeHealth {
-  const mcpPath = path.join(pluginDir, 'mcp_config.json');
-  if (!fs.existsSync(mcpPath) || !fs.statSync(mcpPath).isFile()) {
-    return { status: 'healthy', issues: [] };
+  options?: {
+    platform?: NodeJS.Platform;
+    includeDisabledHooks?: boolean;
+    includeUnconvertedSources?: boolean;
+  }
+): RuntimeHealthIssue[] {
+  const platform = options?.platform ?? process.platform;
+  if (platform !== 'win32' || !pluginDir || !fs.existsSync(pluginDir)) {
+    return [];
   }
 
-  const mcpData = readJsonc<{ mcpServers?: Record<string, McpServerConfig> }>(mcpPath, {});
-  const servers =
-    mcpData.mcpServers && typeof mcpData.mcpServers === 'object' && !Array.isArray(mcpData.mcpServers)
-      ? mcpData.mcpServers
-      : {};
+  const issues: RuntimeHealthIssue[] = [];
 
+  // 1. Check hooks.json (and unconverted Claude hooks/hooks.json during convert preview) for Unix .sh commands
+  const hookFiles: string[] = [path.join(pluginDir, 'hooks.json')];
+  if (options?.includeUnconvertedSources) {
+    hookFiles.push(
+      path.join(pluginDir, 'hooks', 'hooks.json'),
+      path.join(pluginDir, '.claude-plugin', 'hooks.json')
+    );
+  }
+  let enabledShHooks = 0;
+  let disabledShHooks = 0;
+  for (const hookFile of hookFiles) {
+    if (!fs.existsSync(hookFile) || !fs.statSync(hookFile).isFile()) continue;
+    const rawHooks = readJsonc<Record<string, unknown>>(hookFile, {});
+    if (!rawHooks || typeof rawHooks !== 'object' || Array.isArray(rawHooks)) continue;
+    for (const val of Object.values(rawHooks)) {
+      if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+      const spec = val as Record<string, unknown>;
+      const count = countShellHookHandlers(spec);
+      if (count === 0) continue;
+      if (spec.enabled === false) {
+        disabledShHooks += count;
+      } else {
+        enabledShHooks += count;
+      }
+    }
+    break;
+  }
+
+  if (enabledShHooks > 0) {
+    issues.push({
+      kind: 'platform_warning',
+      reason: `${enabledShHooks} enabled hook command(s) in hooks.json call Unix .sh scripts — Antigravity runs hooks via cmd /c on Windows, so these will fail natively (disable hooks.json or run under WSL/macOS/Linux).`,
+    });
+  } else if (options?.includeDisabledHooks && disabledShHooks > 0) {
+    issues.push({
+      kind: 'platform_warning',
+      reason: `Hooks invoke ${disabledShHooks} Unix .sh script(s) (imported disabled) — Antigravity runs hooks via cmd /c on Windows, so .sh hooks require WSL, macOS, or Linux.`,
+    });
+  }
+
+  // 2. Check skills invoking real bundled .sh scripts that exist inside pluginDir
+  const skillFiles = collectSkillMarkdownPaths(pluginDir, Boolean(options?.includeUnconvertedSources));
+  let matchedSkills = 0;
+  let sampleScript = '';
+  for (const mdPath of skillFiles) {
+    let text = '';
+    try {
+      text = fs.readFileSync(mdPath, 'utf8');
+    } catch {
+      continue;
+    }
+    let foundExistingSh = false;
+    SKILL_SH_REF_RE.lastIndex = 0;
+    let m: RegExpExecArray | null;
+    while ((m = SKILL_SH_REF_RE.exec(text)) !== null) {
+      const rel = m[1].replace(/^\.\//, '');
+      const candidate = path.resolve(pluginDir, rel);
+      if (isInsideDir(candidate, pluginDir) && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        foundExistingSh = true;
+        if (!sampleScript) sampleScript = rel;
+        break;
+      }
+    }
+    if (foundExistingSh) {
+      matchedSkills += 1;
+    }
+  }
+
+  const meetsSkillThreshold =
+    matchedSkills >= 2 || (matchedSkills >= 1 && skillFiles.length <= 3);
+  if (meetsSkillThreshold) {
+    issues.push({
+      kind: 'platform_warning',
+      reason: `${matchedSkills} of ${skillFiles.length} skill(s) execute bundled Unix .sh scripts (e.g. ${sampleScript}). Skills will install and list in Antigravity, but running them on native Windows may fail without WSL, macOS, or Linux.`,
+    });
+  }
+
+  return issues;
+}
+
+export function checkPluginRuntimeHealth(
+  pluginDir: string,
+  pathCache?: Map<string, PathLookupResult | boolean>,
+  platform: NodeJS.Platform = process.platform
+): PluginRuntimeHealth {
   const allIssues: RuntimeHealthIssue[] = [];
   const seenReasons = new Set<string>();
-  const cache = pathCache ?? new Map<string, boolean>();
+  const cache = pathCache ?? new Map<string, PathLookupResult | boolean>();
   let firstUnhealthyServer: string | undefined;
 
-  for (const [serverName, cfg] of Object.entries(servers)) {
-    if (!cfg || typeof cfg !== 'object') continue;
-    if (cfg.disabled === true) continue;
-    const srvHealth = checkMcpServerHealth(serverName, cfg, pluginDir, cache);
-    if (srvHealth.issues.length > 0 && !firstUnhealthyServer) {
-      firstUnhealthyServer = serverName;
-    }
-    for (const iss of srvHealth.issues) {
-      const dedupeKey = `${iss.kind}:${iss.reason}`;
-      if (iss.kind === 'node_version_mismatch' && seenReasons.has(dedupeKey)) {
-        continue;
+  const mcpPath = path.join(pluginDir, 'mcp_config.json');
+  if (fs.existsSync(mcpPath) && fs.statSync(mcpPath).isFile()) {
+    const mcpData = readJsonc<{ mcpServers?: Record<string, McpServerConfig> }>(mcpPath, {});
+    const servers =
+      mcpData.mcpServers && typeof mcpData.mcpServers === 'object' && !Array.isArray(mcpData.mcpServers)
+        ? mcpData.mcpServers
+        : {};
+
+    for (const [serverName, cfg] of Object.entries(servers)) {
+      if (!cfg || typeof cfg !== 'object') continue;
+      if (cfg.disabled === true) continue;
+      const srvHealth = checkMcpServerHealth(serverName, cfg, pluginDir, cache);
+      if (srvHealth.issues.length > 0 && !firstUnhealthyServer) {
+        firstUnhealthyServer = serverName;
       }
+      for (const iss of srvHealth.issues) {
+        const dedupeKey = `${iss.kind}:${iss.reason}`;
+        if (iss.kind === 'node_version_mismatch' && seenReasons.has(dedupeKey)) {
+          continue;
+        }
+        seenReasons.add(dedupeKey);
+        allIssues.push(iss);
+      }
+    }
+  }
+
+  for (const winIss of detectWindowsShellIssues(pluginDir, { platform })) {
+    const dedupeKey = `${winIss.kind}:${winIss.reason}`;
+    if (!seenReasons.has(dedupeKey)) {
       seenReasons.add(dedupeKey);
-      allIssues.push(iss);
+      allIssues.push(winIss);
     }
   }
 
@@ -1293,11 +1540,21 @@ function summarizeIssues(
       i.kind === 'missing_dependencies' ||
       i.kind === 'rebuild_recommended'
   );
-  const status: RuntimeHealthStatus = hasBuildIssue ? 'needs_build' : 'missing_runtime';
+  const hasRuntimeIssue = issues.some(
+    (i) => i.kind === 'missing_runtime' || i.kind === 'node_version_mismatch'
+  );
+  const status: RuntimeHealthStatus = hasBuildIssue
+    ? 'needs_build'
+    : hasRuntimeIssue
+      ? 'missing_runtime'
+      : 'platform_warning';
   const suggestedCommand = issues.find((i) => i.suggestedCommand)?.suggestedCommand;
   const rebuildRecommended = issues.some((i) => i.kind === 'rebuild_recommended');
   const validWorkingDir =
-    workingDir && fs.existsSync(workingDir) && fs.statSync(workingDir).isDirectory()
+    status !== 'platform_warning' &&
+    workingDir &&
+    fs.existsSync(workingDir) &&
+    fs.statSync(workingDir).isDirectory()
       ? path.resolve(workingDir)
       : undefined;
   const prebuiltOption =

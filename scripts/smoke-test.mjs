@@ -2292,6 +2292,141 @@ rl.on('line', (line) => {
   );
   await callAppTool(rpc, 'forge_delete_plugin', { ...wsArgs, dir: 'cred-kit' });
 
+  // 10c. Windows compatibility checks: Unix .sh shell-script warnings + WindowsApps Store/WSL stub detection
+  if (process.platform === 'win32') {
+    const unixShSrc = path.join(tmpBase, 'unix-sh-kit-src');
+    fs.mkdirSync(path.join(unixShSrc, 'scripts'), { recursive: true });
+    fs.mkdirSync(path.join(unixShSrc, 'hooks'), { recursive: true });
+    fs.mkdirSync(path.join(unixShSrc, 'skills', 'run-helper'), { recursive: true });
+    fs.writeFileSync(
+      path.join(unixShSrc, 'plugin.json'),
+      JSON.stringify({ name: 'unix-sh-kit', version: '1.0.0' }, null, 2)
+    );
+    fs.writeFileSync(path.join(unixShSrc, 'scripts', 'helper.sh'), '#!/usr/bin/env bash\necho hi\n');
+    fs.writeFileSync(path.join(unixShSrc, 'hooks', 'guard.sh'), '#!/usr/bin/env bash\nexit 0\n');
+    fs.writeFileSync(
+      path.join(unixShSrc, 'hooks', 'hooks.json'),
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [
+            {
+              matcher: 'Bash',
+              hooks: [{ type: 'command', command: '"${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"', timeout: 5 }],
+            },
+          ],
+        },
+      })
+    );
+    fs.writeFileSync(
+      path.join(unixShSrc, 'skills', 'run-helper', 'SKILL.md'),
+      '---\nname: run-helper\ndescription: Runs bundled helper script\n---\n\nRun `bash "${CLAUDE_PLUGIN_ROOT}/scripts/helper.sh"`.\n'
+    );
+
+    const unixInstall = await callAppTool(rpc, 'forge_install_plugin_local', {
+      ...wsArgs,
+      sourcePath: unixShSrc,
+      mode: 'copy',
+      dirName: 'unix-sh-kit',
+      convertForAntigravity: false,
+    });
+    const unixPreview = await callAppTool(rpc, 'forge_convert_plugin', {
+      ...wsArgs,
+      dir: 'unix-sh-kit',
+      options: { dryRun: true },
+    });
+    assert.ok(
+      Array.isArray(unixPreview.warnings) && unixPreview.warnings.length >= 2,
+      `Expected Windows convert warnings for both .sh hooks and .sh skill, got ${JSON.stringify(unixPreview.warnings)}`
+    );
+    assert.ok(unixPreview.warnings.some((w) => /hooks/i.test(w) && /\.sh/i.test(w)));
+    assert.ok(unixPreview.warnings.some((w) => /skill/i.test(w) && /scripts\/helper\.sh/i.test(w)));
+
+    const unixConvertRes = await callAppTool(rpc, 'forge_convert_plugin', {
+      ...wsArgs,
+      dir: 'unix-sh-kit',
+      options: { dryRun: false },
+    });
+    assert.ok(Array.isArray(unixConvertRes.warnings) && unixConvertRes.warnings.length >= 2);
+    const unixStateDisabledHook = await callAppTool(rpc, 'forge_get_state', wsArgs);
+    const unixPluginBefore = unixStateDisabledHook.plugins.find((p) => p.dir === 'unix-sh-kit');
+    assert.equal(unixPluginBefore?.health?.status, 'platform_warning');
+    assert.equal(unixPluginBefore?.health?.workingDir, undefined);
+    assert.ok(
+      unixPluginBefore.health.issues.some(
+        (i) => i.kind === 'platform_warning' && /scripts\/helper\.sh/.test(i.reason)
+      )
+    );
+
+    await callAppTool(rpc, 'forge_toggle_hook', {
+      ...wsArgs,
+      target: 'plugin',
+      pluginDir: 'unix-sh-kit',
+      hookName: 'unix-sh-kit-hooks',
+      enabled: true,
+    });
+    const unixStateEnabledHook = await callAppTool(rpc, 'forge_get_state', wsArgs);
+    const unixPluginAfter = unixStateEnabledHook.plugins.find((p) => p.dir === 'unix-sh-kit');
+    assert.equal(unixPluginAfter?.health?.status, 'platform_warning');
+    assert.ok(
+      unixPluginAfter.health.issues.some((i) => /enabled hook command/i.test(i.reason)),
+      `Expected enabled .sh hook warning, got ${JSON.stringify(unixPluginAfter.health.issues)}`
+    );
+    await callAppTool(rpc, 'forge_delete_plugin', { ...wsArgs, dir: 'unix-sh-kit' });
+
+    // False-positive guard: unused CI .sh + docs-only nonexistent example script must stay healthy
+    const cleanKitSrc = path.join(tmpBase, 'clean-kit-src');
+    fs.mkdirSync(path.join(cleanKitSrc, 'scripts'), { recursive: true });
+    fs.mkdirSync(path.join(cleanKitSrc, 'skills', 'guide'), { recursive: true });
+    fs.writeFileSync(
+      path.join(cleanKitSrc, 'plugin.json'),
+      JSON.stringify({ name: 'clean-kit', version: '1.0.0' }, null, 2)
+    );
+    fs.writeFileSync(path.join(cleanKitSrc, 'scripts', 'ci-only.sh'), '#!/bin/sh\necho ci\n');
+    fs.writeFileSync(
+      path.join(cleanKitSrc, 'skills', 'guide', 'SKILL.md'),
+      '---\nname: guide\ndescription: Example docs skill\n---\n\nExample: `bash scripts/nonexistent-example.sh`.\n'
+    );
+    const cleanInstall = await callAppTool(rpc, 'forge_install_plugin_local', {
+      ...wsArgs,
+      sourcePath: cleanKitSrc,
+      mode: 'copy',
+      dirName: 'clean-kit',
+      convertForAntigravity: true,
+    });
+    assert.equal(cleanInstall.health?.status, 'healthy', `Expected clean-kit to remain healthy, got ${JSON.stringify(cleanInstall.health)}`);
+    assert.equal(cleanInstall.convertReport?.warnings, undefined);
+    await callAppTool(rpc, 'forge_delete_plugin', { ...wsArgs, dir: 'clean-kit' });
+
+    // WindowsApps Store/WSL stub check: if `python3` or `bash` resolves to a failing WindowsApps stub on this host,
+    // checkMcpServerHealth must flag missing_runtime (never false-positive healthy).
+    for (const stubCmd of ['python3', 'bash']) {
+      let runsOk = false;
+      try {
+        execFileSync(stubCmd, ['--version'], { stdio: 'ignore', timeout: 2500, windowsHide: true });
+        runsOk = true;
+      } catch {
+        runsOk = false;
+      }
+      if (!runsOk) {
+        const srvName = `stub_check_${stubCmd}`;
+        await callAppTool(rpc, 'forge_save_mcp', {
+          ...wsArgs,
+          target: 'scope',
+          name: srvName,
+          config: { command: stubCmd, args: ['-V'] },
+        });
+        const st = await callAppTool(rpc, 'forge_get_state', wsArgs);
+        const entry = st.mcpServers.find((s) => s.name === srvName);
+        assert.equal(
+          entry?.health?.status,
+          'missing_runtime',
+          `Expected non-runnable "${stubCmd}" on Windows to report missing_runtime, got ${JSON.stringify(entry?.health)}`
+        );
+        await callAppTool(rpc, 'forge_delete_mcp', { ...wsArgs, target: 'scope', name: srvName });
+      }
+    }
+  }
+
   // 11. Verify empty search validation & live sanity checks (graceful warning if offline)
   const emptyPluginRes = await rpc.send('tools/call', {
     name: 'forge_discover_plugins',

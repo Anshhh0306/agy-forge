@@ -43,7 +43,7 @@ class ForgeBridge {
   private standaloneFallback = false;
 
   constructor() {
-    this.app = new App({ name: 'Forge', version: '1.0.0' }, {});
+    this.app = new App({ name: 'Forge', version: '1.0.1' }, {});
     this.registerListeners();
   }
 

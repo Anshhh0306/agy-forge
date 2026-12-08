@@ -76,7 +76,7 @@ import type {
 
 const APP_URI = 'ui://forge/app.html';
 const APP_MIME_TYPE = 'text/html;profile=mcp-app';
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.0.1';
 const APP_ONLY_META = { ui: { visibility: ['app'] } };
 
 const dataDir = resolveDataDir(process.argv.slice(2));

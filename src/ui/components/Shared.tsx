@@ -1,5 +1,10 @@
 import React, { useState } from 'react';
-import type { PluginSummary, PrebuiltMcpOption, ScopeKind } from '../../server/types';
+import type {
+  PluginSummary,
+  PrebuiltMcpOption,
+  RuntimeHealthStatus,
+  ScopeKind,
+} from '../../server/types';
 import { forgeBridge } from '../api';
 import {
   CheckIcon,
@@ -402,6 +407,13 @@ export const PrebuiltMcpActionButton: React.FC<{
     </>
   );
 };
+
+export function healthStatusLabel(status?: RuntimeHealthStatus): string {
+  if (status === 'needs_build') return 'Needs Build';
+  if (status === 'missing_runtime') return 'Missing Runtime';
+  if (status === 'platform_warning') return 'Windows Warning';
+  return 'Healthy';
+}
 
 export const RuntimeHealthBanner: React.FC<{
   title?: string;

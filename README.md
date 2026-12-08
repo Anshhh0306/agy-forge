@@ -44,7 +44,7 @@ Then refresh MCP servers (or restart Antigravity) and click **Forge** in the lef
 - **Plugins & Multi-Agent Auto-Conversion**
   - Clone & install plugins directly from any GitHub/Git URL (supports full repos, `/tree/<branch>/<subpath>` subfolders, native `plugin.json` / `.antigravity-plugin/plugin.json`, `.claude-plugin`, `.cursor-plugin`, `.codex-plugin`, `gemini-extension.json`, `.windsurfrules`, `.clinerules`, and standalone `SKILL.md` repos)
   - Copy or link local plugin folders (`plugins.json`)
-  - **Runtime Health Checks**: detects missing build outputs (`Needs Build`), missing `node_modules`, missing runtimes, Node version mismatches, and `npx` self-hijacks — with one-click `server.json` **Use Prebuilt** switching, copyable build commands, and **Open Terminal**
+  - **Runtime Health Checks**: detects missing build outputs (`Needs Build`), missing `node_modules`, missing runtimes (including Windows Store / WSL stub aliases), Node version mismatches, `npx` self-hijacks, and Windows Unix `.sh` compatibility warnings — with one-click `server.json` **Use Prebuilt** switching, copyable build commands, and **Open Terminal**
   - **Safe Auto-Reconverting Git Updates**: one-click `git pull` cleanly unwinds Forge-generated files, pulls upstream commits, re-converts automatically, and preserves your saved API keys and exported prompt skills
 - **MCP Servers / Connectors**
   - Visual form builder for **Stdio** (`command`, `args`, `env`) and **Streamable HTTP** (`url`, `headers`) servers

@@ -20,7 +20,7 @@ export interface PluginManifest {
   disabled?: boolean;
 }
 
-export type RuntimeHealthStatus = 'healthy' | 'needs_build' | 'missing_runtime';
+export type RuntimeHealthStatus = 'healthy' | 'needs_build' | 'missing_runtime' | 'platform_warning';
 
 export interface RuntimeHealthIssue {
   kind:
@@ -28,7 +28,8 @@ export interface RuntimeHealthIssue {
     | 'missing_dependencies'
     | 'missing_runtime'
     | 'rebuild_recommended'
-    | 'node_version_mismatch';
+    | 'node_version_mismatch'
+    | 'platform_warning';
   serverName?: string;
   reason: string;
   suggestedCommand?: string;
@@ -351,6 +352,7 @@ export interface ConvertReport {
   detectedFormats: string[];
   dryRun: boolean;
   actions: ConvertAction[];
+  warnings?: string[];
   summary: string;
 }
 

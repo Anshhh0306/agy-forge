@@ -27,6 +27,7 @@ import {
 import {
   Drawer,
   EmptyState,
+  healthStatusLabel,
   Modal,
   RuntimeHealthBanner,
   TargetSelector,
@@ -625,18 +626,20 @@ export const DiscoverView: React.FC<ViewProps> = ({ state, onRefresh, notify }) 
       });
 
       if (res.health && res.health.status !== 'healthy') {
-        const label = res.health.status === 'needs_build' ? 'Needs Build' : 'Missing Runtime';
+        const label = healthStatusLabel(res.health.status);
         setInstallHealthNotice({
           title: `Installed "${res.dir}" — ${label}`,
           reasons: res.health.issues.map((i) => i.reason),
           suggestedCommand: res.health.suggestedCommand,
-          workingDir: res.health.workingDir || res.path,
+          workingDir: res.health.workingDir,
           prebuiltOption: res.health.prebuiltOption,
           pluginDir: res.dir,
         });
         notify(
           'info',
-          `Installed "${res.dir}", but local setup is required before its MCP server can start.`
+          res.health.status === 'platform_warning'
+            ? `Installed "${res.dir}" with Windows compatibility warnings (see banner).`
+            : `Installed "${res.dir}", but local setup is required before its MCP server can start.`
         );
       } else {
         setInstallHealthNotice(null);

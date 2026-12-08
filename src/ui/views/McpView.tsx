@@ -522,6 +522,9 @@ export const McpView: React.FC<ViewProps> = ({ state, search, onRefresh, notify 
                       {!srv.isBuiltin && !isForgeSelf && srv.health?.status === 'missing_runtime' && (
                         <span className="badge badge-danger">Missing Runtime</span>
                       )}
+                      {!srv.isBuiltin && !isForgeSelf && srv.health?.status === 'platform_warning' && (
+                        <span className="badge badge-warning">Windows Warning</span>
+                      )}
                     </div>
                     <div className="card-sub">
                       {srv.target === 'scope'
