@@ -24149,7 +24149,7 @@ async function openTerminalAtDir(rawPath, options) {
 // src/server/index.ts
 var APP_URI = "ui://forge/app.html";
 var APP_MIME_TYPE = "text/html;profile=mcp-app";
-var APP_VERSION = "1.0.1";
+var APP_VERSION = "1.0.2";
 var APP_ONLY_META = { ui: { visibility: ["app"] } };
 var dataDir = resolveDataDir(process.argv.slice(2));
 var TOOLS = [
@@ -24931,6 +24931,13 @@ server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
     ]
   };
 });
+var TOOLS_BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));
+var loggedNonUiStrip = false;
+function isAppOnlyTool(tool) {
+  const ui = tool._meta?.ui;
+  const vis = ui?.visibility;
+  return Array.isArray(vis) && vis.length > 0 && !vis.includes("model");
+}
 function clientSupportsMcpApps() {
   const uiCap = H(server.getClientCapabilities());
   if (!uiCap) {
@@ -24945,24 +24952,44 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   if (clientSupportsMcpApps()) {
     return { tools: TOOLS };
   }
-  return {
-    tools: TOOLS.filter((tool) => {
-      const ui = tool._meta?.ui;
-      const vis = ui?.visibility;
-      return !Array.isArray(vis) || vis.length === 0 || vis.includes("model");
-    })
-  };
+  const visibleTools = TOOLS.filter((tool) => !isAppOnlyTool(tool));
+  if (!loggedNonUiStrip) {
+    loggedNonUiStrip = true;
+    const hiddenCount = TOOLS.length - visibleTools.length;
+    console.error(
+      `[forge] Client did not advertise io.modelcontextprotocol/ui (${APP_MIME_TYPE}); hiding ${hiddenCount} app-only tools.`
+    );
+  }
+  return { tools: visibleTools };
 });
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const name = request.params.name;
   const args = request.params.arguments || {};
+  const toolDef = TOOLS_BY_NAME.get(name);
+  if (toolDef && isAppOnlyTool(toolDef) && !clientSupportsMcpApps()) {
+    return fail(
+      `Tool "${name}" is app-only and requires a host supporting MCP Apps (io.modelcontextprotocol/ui with ${APP_MIME_TYPE}).`
+    );
+  }
   try {
     switch (name) {
       case "open_forge": {
         const initialTab = asOptStr(args.tab) || "plugins";
         const initialWorkspacePath = asOptStr(args.workspacePath);
+        if (!clientSupportsMcpApps()) {
+          return ok(
+            {
+              uiSupported: false,
+              initialTab,
+              ...initialWorkspacePath ? { initialWorkspacePath } : {},
+              version: APP_VERSION
+            },
+            "This MCP client does not advertise MCP Apps UI support (io.modelcontextprotocol/ui), so the Forge studio pane cannot render here. Open Forge in Antigravity Desktop instead."
+          );
+        }
         return ok(
           {
+            uiSupported: true,
             initialTab,
             ...initialWorkspacePath ? { initialWorkspacePath } : {},
             version: APP_VERSION

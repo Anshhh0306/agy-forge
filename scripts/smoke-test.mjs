@@ -277,10 +277,15 @@ async function callAppTool(rpc, name, args) {
   return res.structuredContent;
 }
 
-// 0. Verify non-UI client (e.g. agy CLI without io.modelcontextprotocol/ui) sees only open_forge
+// 0. Verify non-UI client (e.g. agy CLI without io.modelcontextprotocol/ui) strips app-only tools,
+// logs once to stderr, fails closed on tools/call, and returns an honest open_forge message.
 {
   const cliProc = spawn(process.execPath, [serverPath, '--data-dir', tempDataDir], {
     stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let cliStderr = '';
+  cliProc.stderr.on('data', (d) => {
+    cliStderr += d.toString('utf8');
   });
   try {
     const cliRpc = makeRpcClient(cliProc);
@@ -290,12 +295,53 @@ async function callAppTool(rpc, name, args) {
       clientInfo: { name: 'agy-cli-test', version: '1.0.0' },
     });
     cliRpc.notify('notifications/initialized');
+
     const cliToolsRes = await cliRpc.send('tools/list', {});
     assert.deepEqual(
       cliToolsRes.tools.map((t) => t.name),
       ['open_forge'],
       'Non-UI clients must only receive open_forge (no app-only forge_* leakage)'
     );
+
+    // Second tools/list must still filter and must NOT emit a duplicate stderr line
+    const cliToolsRes2 = await cliRpc.send('tools/list', {});
+    assert.deepEqual(cliToolsRes2.tools.map((t) => t.name), ['open_forge']);
+    const stripMatches = cliStderr.match(/Client did not advertise io\.modelcontextprotocol\/ui/g) || [];
+    assert.equal(
+      stripMatches.length,
+      1,
+      `Expected exactly one non-UI stderr log line, got ${stripMatches.length}: ${cliStderr}`
+    );
+    assert.match(cliStderr, /hiding 34 app-only tools/);
+
+    // Direct tools/call for an app-only tool must fail closed with a clear error
+    const blockedCall = await cliRpc.send('tools/call', {
+      name: 'forge_get_state',
+      arguments: { scope: 'global' },
+    });
+    assert.equal(blockedCall.isError, true, 'App-only tool call from non-UI client must fail closed');
+    assert.match(
+      blockedCall.structuredContent?.error || blockedCall.content?.[0]?.text || '',
+      /app-only.*io\.modelcontextprotocol\/ui/i
+    );
+
+    // Genuinely unknown tool must still report Unknown tool
+    const unknownCall = await cliRpc.send('tools/call', {
+      name: 'forge_does_not_exist',
+      arguments: {},
+    });
+    assert.equal(unknownCall.isError, true);
+    assert.match(unknownCall.structuredContent?.error || '', /Unknown tool: forge_does_not_exist/);
+
+    // open_forge on a non-UI client must clearly explain that UI rendering isn't supported
+    const openCliRes = await cliRpc.send('tools/call', {
+      name: 'open_forge',
+      arguments: { tab: 'mcp' },
+    });
+    assert.ok(!openCliRes.isError, 'open_forge on non-UI client should return a clear message');
+    assert.equal(openCliRes.structuredContent?.uiSupported, false);
+    assert.equal(openCliRes.structuredContent?.version, '1.0.2');
+    assert.match(openCliRes.content?.[0]?.text || '', /does not advertise MCP Apps UI support/i);
   } finally {
     cliProc.kill();
   }
@@ -333,6 +379,13 @@ try {
   const openForge = toolsRes.tools.find((t) => t.name === 'open_forge');
   assert.ok(openForge, 'open_forge tool missing');
   assert.equal(openForge._meta?.ui?.resourceUri, 'ui://forge/app.html');
+  assert.equal(stderrLog.trim(), '', 'UI-capable client should not emit non-UI strip stderr log');
+
+  const openUiRes = await rpc.send('tools/call', { name: 'open_forge', arguments: { tab: 'plugins' } });
+  assert.ok(!openUiRes.isError, 'open_forge should succeed on UI-capable client');
+  assert.equal(openUiRes.structuredContent?.uiSupported, true);
+  assert.equal(openUiRes.structuredContent?.version, '1.0.2');
+  assert.match(openUiRes.content?.[0]?.text || '', /Forge studio opened/i);
   const entrypoints = openForge._meta?.['com.google.antigravity/ui']?.entrypoints || [];
   assert.ok(
     entrypoints.some((e) => e.type === 'global' && e.title === 'Forge'),
